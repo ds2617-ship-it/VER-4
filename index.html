@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>생물 분류 수박 게임 (모바일 최적화)</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #f4eee1;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: 'Malgun Gothic', sans-serif;
+            overflow: hidden;
+        }
+        
+        #game-container {
+            position: relative;
+            display: flex;
+            flex-direction: column; /* 모바일을 위해 세로 배치로 변경 */
+            align-items: center;
+            gap: 15px;
+            margin-top: 30px; /* 상단 UI 공간 확보 */
+        }
+
+        #game-area {
+            position: relative;
+            width: 340px; /* 400px -> 340px로 축소 (대부분의 스마트폰 호환) */
+            height: 480px; /* 600px -> 480px로 축소 */
+            background-color: #fdfaf6;
+            border-left: 2px solid #d0c8b0;
+            border-right: 2px solid #d0c8b0;
+            border-bottom: 2px solid #d0c8b0;
+            touch-action: none; /* 모바일에서 드래그 시 화면 스크롤 방지 */
+            border-radius: 0 0 10px 10px;
+        }
+
+        #top-ui {
+            position: absolute;
+            top: -35px;
+            left: 0;
+            width: 100%;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 15px; /* 폰트 크기 축소 */
+            font-weight: bold;
+            color: #333;
+        }
+
+        #bgm-btn {
+            padding: 4px 8px;
+            font-size: 12px;
+            background-color: #ff9999;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-weight: bold;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+            transition: 0.2s;
+        }
+        #bgm-btn:hover { background-color: #ff7777; }
+
+        #game-over-line {
+            position: absolute;
+            top: 80px; /* 100px -> 80px로 비율에 맞게 조정 */
+            left: 0;
+            width: 100%;
+            height: 2px;
+            border-top: 2px dashed #ff9999;
+            z-index: 10;
+        }
+
+        /* 게임 오버 화면 UI */
+        #game-over-screen {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background-color: rgba(255, 255, 255, 0.85);
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 20;
+            border-radius: 5px;
+        }
+        #game-over-screen h1 { color: #e74c3c; font-size: 32px; margin-bottom: 10px; }
+        #game-over-screen p { font-size: 18px; font-weight: bold; color: #333; margin-bottom: 20px;}
+        #restart-btn {
+            padding: 10px 20px; font-size: 18px;
+            background-color: #3498db; color: white;
+            border: none; border-radius: 8px; cursor: pointer;
+            font-weight: bold; transition: background-color 0.2s;
+        }
+        #restart-btn:hover { background-color: #2980b9; }
+
+        /* 사이드바를 모바일용 가로 형태(하단 배치)로 변경 */
+        #sidebar {
+            background: white;
+            padding: 10px;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            display: flex;
+            flex-direction: row;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 8px;
+            width: 340px;
+            box-sizing: border-box;
+        }
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            font-size: 12px; /* 폰트 크기 축소 */
+            font-weight: bold;
+            color: #333;
+        }
+        .legend-circle { border-radius: 50%; }
+
+        canvas { display: block; }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+</head>
+<body>
+
+<div id="game-container">
+    <div id="game-area">
+        <div id="top-ui">
+            <div>점수: <span id="score">0</span></div>
+            <div>다음: <span id="next-item"></span></div>
+            <button id="bgm-btn">🎵 BGM 켜기</button>
+        </div>
+        <div id="game-over-line"></div>
+        
+        <div id="game-over-screen">
+            <h1>게임 오버!</h1>
+            <p>최종 점수: <span id="final-score">0</span>점</p>
+            <button id="restart-btn" onclick="location.reload()">다시 하기</button>
+        </div>
+    </div>
+    
+    <div id="sidebar"></div>
+</div>
+
+<script>
+    // --- 8비트 자체 생성 배경음악 (Web Audio API) ---
+    let audioCtx;
+    let isPlaying = false;
+    let intervalId;
+    let nextNoteTime = 0;
+    let currentNote = 0;
+
+    const melody = [
+        392.00, 392.00, 440.00, 392.00, 523.25, 493.88, 
+        392.00, 392.00, 440.00, 392.00, 587.33, 523.25, 
+        392.00, 392.00, 783.99, 659.25, 523.25, 493.88, 440.00 
+    ];
+    const noteLength = 0.25; 
+
+    function playNote(freq, time) {
+        if (!audioCtx) return;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'square'; 
+        osc.frequency.value = freq;
+        
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        
+        osc.start(time);
+        gain.gain.setValueAtTime(0.1, time); 
+        gain.gain.exponentialRampToValueAtTime(0.001, time + noteLength - 0.05);
+        osc.stop(time + noteLength);
+    }
+
+    function scheduler() {
+        while (nextNoteTime < audioCtx.currentTime + 0.1) {
+            playNote(melody[currentNote], nextNoteTime);
+            nextNoteTime += noteLength;
+            currentNote = (currentNote + 1) % melody.length;
+        }
+    }
+
+    const bgmBtn = document.getElementById('bgm-btn');
+    bgmBtn.addEventListener('click', () => {
+        if (!isPlaying) {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+            isPlaying = true;
+            bgmBtn.innerText = '🔇 BGM 끄기';
+            bgmBtn.style.backgroundColor = '#99ccff';
+            
+            nextNoteTime = audioCtx.currentTime + 0.1;
+            intervalId = setInterval(scheduler, 25);
+        } else {
+            isPlaying = false;
+            bgmBtn.innerText = '🎵 BGM 켜기';
+            bgmBtn.style.backgroundColor = '#ff9999';
+            clearInterval(intervalId);
+        }
+    });
+
+    // --- 수박 게임 로직 (모바일 캔버스 크기에 맞춰 반지름 15% 축소) ---
+    const LEVELS = [
+        { name: "세포", radius: 13, color: "#f8c8d1", score: 2 },
+        { name: "조직", radius: 21, color: "#f5d19b", score: 4 },
+        { name: "기관", radius: 30, color: "#f8e653", score: 8 },
+        { name: "개체", radius: 38, color: "#a5f57a", score: 16 },
+        { name: "종", radius: 47, color: "#54e38c", score: 32 },
+        { name: "속", radius: 55, color: "#5ce1e6", score: 64 },
+        { name: "과", radius: 64, color: "#61a0ff", score: 128 },
+        { name: "목", radius: 72, color: "#a871ff", score: 256 },
+        { name: "강", radius: 80, color: "#d966ff", score: 512 },
+        { name: "문", radius: 93, color: "#ff6699", score: 1024 },
+        { name: "계", radius: 110, color: "#ffcc00", score: 2048 }
+    ];
+
+    const sidebar = document.getElementById('sidebar');
+    LEVELS.forEach(level => {
+        const item = document.createElement('div');
+        item.className = 'legend-item';
+        item.innerHTML = `<div class="legend-circle" style="width: 12px; height: 12px; background-color: ${level.color};"></div> ${level.name}`;
+        sidebar.appendChild(item);
+    });
+
+    const Engine = Matter.Engine,
+          Render = Matter.Render,
+          Runner = Matter.Runner,
+          Bodies = Matter.Bodies,
+          Composite = Matter.Composite,
+          Events = Matter.Events;
+
+    const engine = Engine.create();
+    const gameArea = document.getElementById('game-area');
+    
+    // 모바일에 맞춘 캔버스 사이즈 설정
+    const width = 340;
+    const height = 480;
+
+    const render = Render.create({
+        element: gameArea,
+        engine: engine,
+        options: { width: width, height: height, wireframes: false, background: 'transparent' }
+    });
+
+    const wallOptions = { isStatic: true, render: { fillStyle: 'transparent' } };
+    const ground = Bodies.rectangle(width / 2, height + 30, width, 60, wallOptions);
+    const leftWall = Bodies.rectangle(-30, height / 2, 60, height, wallOptions);
+    const rightWall = Bodies.rectangle(width + 30, height / 2, 60, height, wallOptions);
+    Composite.add(engine.world, [ground, leftWall, rightWall]);
+
+    let score = 0;
+    let nextLevelIndex = Math.floor(Math.random() * 3);
+    let currentBody = null;
+    let isDropping = false;
+    let isGameOver = false;
+
+    function updateNextItemUI() {
+        const nextItemSpan = document.getElementById('next-item');
+        nextItemSpan.textContent = LEVELS[nextLevelIndex].name;
+        nextItemSpan.style.color = LEVELS[nextLevelIndex].color;
+    }
+    updateNextItemUI();
+
+    // 마우스 및 모바일 터치 이동 통합 함수
+    function handleMove(e) {
+        if (isDropping || isGameOver) return; 
+        
+        // 터치 이벤트인지 마우스 이벤트인지 구분
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const rect = gameArea.getBoundingClientRect();
+        let x = clientX - rect.left;
+        
+        const radius = LEVELS[nextLevelIndex].radius;
+        if (x < radius) x = radius;
+        if (x > width - radius) x = width - radius;
+
+        if (currentBody) {
+            Matter.Body.setPosition(currentBody, { x: x, y: 40 }); // 높이도 비율에 맞게 조정
+        } else {
+            createCurrentBody(x);
+        }
+    }
+
+    function createCurrentBody(x) {
+        const level = LEVELS[nextLevelIndex];
+        currentBody = Bodies.circle(x, 40, level.radius, {
+            isStatic: true,
+            render: { fillStyle: level.color },
+            levelIndex: nextLevelIndex,
+            customName: level.name
+        });
+        Composite.add(engine.world, currentBody);
+    }
+
+    // 마우스 및 터치 드롭 통합 함수
+    function handleDrop(e) {
+        if (isDropping || !currentBody || isGameOver) return; 
+        isDropping = true;
+        
+        Matter.Body.setStatic(currentBody, false);
+        currentBody = null;
+
+        if(isPlaying && audioCtx) {
+            playNote(800, audioCtx.currentTime); 
+        }
+
+        setTimeout(() => {
+            if (!isGameOver) {
+                nextLevelIndex = Math.floor(Math.random() * 4);
+                updateNextItemUI();
+                isDropping = false;
+            }
+        }, 1000);
+    }
+
+    // 데스크톱(마우스) 이벤트 리스너
+    gameArea.addEventListener('mousemove', handleMove);
+    gameArea.addEventListener('mousedown', handleDrop);
+
+    // 모바일(터치) 이벤트 리스너
+    gameArea.addEventListener('touchmove', handleMove);
+    gameArea.addEventListener('touchend', handleDrop);
+
+    Events.on(engine, 'collisionStart', (event) => {
+        if (isGameOver) return;
+        event.pairs.forEach((collision) => {
+            const bodyA = collision.bodyA;
+            const bodyB = collision.bodyB;
+
+            if (bodyA.levelIndex !== undefined && bodyA.levelIndex === bodyB.levelIndex) {
+                if (bodyA.isDeleting || bodyB.isDeleting) return;
+                if (bodyA.levelIndex >= LEVELS.length - 1) return;
+
+                bodyA.isDeleting = true;
+                bodyB.isDeleting = true;
+
+                const nextIndex = bodyA.levelIndex + 1;
+                const nextLevel = LEVELS[nextIndex];
+                
+                const newX = (bodyA.position.x + bodyB.position.x) / 2;
+                const newY = (bodyA.position.y + bodyB.position.y) / 2;
+
+                score += nextLevel.score;
+                document.getElementById('score').innerText = score;
+
+                setTimeout(() => {
+                    Composite.remove(engine.world, [bodyA, bodyB]);
+                    const newBody = Bodies.circle(newX, newY, nextLevel.radius, {
+                        render: { fillStyle: nextLevel.color },
+                        levelIndex: nextIndex,
+                        customName: nextLevel.name,
+                        restitution: 0.2,
+                        friction: 0.1
+                    });
+                    Composite.add(engine.world, newBody);
+                }, 10);
+            }
+        });
+    });
+
+    // 게임 오버 체크 높이도 100px -> 80px로 축소된 비율에 맞춤
+    Events.on(engine, 'beforeUpdate', () => {
+        if (isGameOver) return;
+
+        engine.world.bodies.forEach(body => {
+            if (body.isStatic || !body.customName) {
+                body.aboveLineSince = null;
+                return; 
+            }
+
+            if (body.position.y - body.circleRadius < 80) {
+                if (!body.aboveLineSince) {
+                    body.aboveLineSince = Date.now();
+                } 
+                else if (Date.now() - body.aboveLineSince >= 3000) {
+                    isGameOver = true;
+                }
+            } else {
+                body.aboveLineSince = null;
+            }
+        });
+
+        if (isGameOver) {
+            document.getElementById('final-score').innerText = score;
+            document.getElementById('game-over-screen').style.display = 'flex';
+            
+            if (isPlaying) {
+                clearInterval(intervalId);
+                bgmBtn.innerText = '🎵 BGM 켜기';
+                bgmBtn.style.backgroundColor = '#ff9999';
+                isPlaying = false;
+            }
+            Runner.stop(runner);
+        }
+    });
+
+    Events.on(render, 'afterRender', function() {
+        const context = render.context;
+        context.font = "bold 14px 'Malgun Gothic'"; // 글자 크기도 약간 축소
+        context.fillStyle = "#333333";
+        context.textAlign = "center";
+        context.textBaseline = "middle";
+
+        engine.world.bodies.forEach(body => {
+            if (body.customName) {
+                context.fillText(body.customName, body.position.x, body.position.y);
+            }
+        });
+    });
+
+    Render.run(render);
+    const runner = Runner.create();
+    Runner.run(runner, engine);
+
+</script>
+</body>
+</html>
